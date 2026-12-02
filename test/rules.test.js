@@ -57,15 +57,10 @@ test('cible : la plus proche gagne, égalité à distance égale', () => {
   assert.deepEqual(st.tied.sort(), ['a', 'b']);
 });
 
-test('cible secrète tant que la manche n\'est pas complète', () => {
+test('cible visible dès le début, classement provisoire pendant la manche', () => {
   const s = setup({ type: 'target', count: 1 }, { a: 30, b: null }, { target: 50 });
-  let snap = snapshot(s).round;
+  const snap = snapshot(s).round;
   assert.equal(snap.complete, false);
-  assert.equal(snap.target, null);
-  assert.deepEqual(snap.designated, []);
-
-  s.round.rolls.set('b', { value: 90 });
-  snap = snapshot(s).round;
   assert.equal(snap.target, 50);
   assert.deepEqual(snap.designated, ['a']);
 });
@@ -106,6 +101,11 @@ test('API : règle verrouillée après le premier lancer, lancer refusé si la r
   // la nouvelle manche garde la règle
   assert.equal((await post(`/api/sessions/${id}/new-round`, { key, round: 1, mode: 'new' })).status, 200);
   assert.equal((await post(`/api/sessions/${id}/rule`, { key, round: 2, type: 'target' })).status, 200);
+  // changer seulement le nombre de désignés garde la cible affichée
+  const { sessions } = require('../server.js');
+  const before = sessions.get(id).round.target;
+  assert.equal((await post(`/api/sessions/${id}/rule`, { key, round: 2, type: 'target', count: 3 })).status, 200);
+  assert.equal(sessions.get(id).round.target, before);
 });
 
 test('départage : seuls les ex æquo relancent, pour les places restantes', () => {
@@ -117,4 +117,41 @@ test('départage : seuls les ex æquo relancent, pour les places restantes', () 
   const fin = roundStatus(s);
   assert.equal(fin.complete, true);
   assert.deepEqual(fin.designated, ['a', 'c']);
+});
+
+test('manche figée : un retardataire ne change plus le résultat', () => {
+  const s = setup({ type: 'target', count: 1 }, { a: 30, b: 90 }, { target: 50 });
+  assert.equal(snapshot(s).round.complete, true); // figée ici
+  s.players.set('late', { id: 'late', name: 'late', conns: 1 });
+  const snap = snapshot(s).round;
+  assert.equal(snap.complete, true);
+  assert.deepEqual(snap.waiting, []);
+  assert.deepEqual(snap.designated, ['a']);
+});
+
+test('liste des joueurs attendus', () => {
+  const s = setup({ type: 'target', count: 1 }, { a: 80, b: null, c: 10 }, { target: 50 });
+  assert.deepEqual(snapshot(s).round.waiting, ['b']);
+});
+
+test('API : TERMINER révèle sans attendre les absents, puis plus aucun lancer', async (t) => {
+  await new Promise((r) => server.listen(0, r));
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const base = `http://127.0.0.1:${server.address().port}`;
+  const post = (p, b) => fetch(base + p, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(b) })
+    .then(async (r) => ({ status: r.status, body: await r.json() }));
+  const { body: { id } } = await post('/api/sessions', {});
+  const keys = ['cle-terminer-a-00000', 'cle-terminer-b-00000', 'cle-terminer-absent'];
+  const ac = new AbortController();
+  t.after(() => ac.abort());
+  for (const k of keys) (await fetch(`${base}/api/sessions/${id}/stream?key=${k}&name=X`, { signal: ac.signal })).body.getReader().read();
+  await new Promise((r) => setTimeout(r, 100));
+
+  assert.equal((await post(`/api/sessions/${id}/close`, { key: keys[0], round: 1 })).status, 409); // personne n'a lancé
+  await post(`/api/sessions/${id}/rule`, { key: keys[0], round: 1, type: 'target', count: 1 });
+  await post(`/api/sessions/${id}/roll`, { key: keys[0] });
+  await post(`/api/sessions/${id}/roll`, { key: keys[1] });
+  assert.equal((await post(`/api/sessions/${id}/close`, { key: keys[1], round: 1 })).status, 200);
+  assert.equal((await post(`/api/sessions/${id}/close`, { key: keys[1], round: 1 })).status, 409); // déjà terminée
+  assert.equal((await post(`/api/sessions/${id}/roll`, { key: keys[2] })).status, 409); // trop tard
 });

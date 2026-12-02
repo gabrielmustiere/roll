@@ -21,10 +21,11 @@ npm test             # tests des règles (node:test)
 2. Avant le premier lancer, n'importe qui choisit la **règle** de la manche (elle est ensuite verrouillée) :
    - **HAUT** : les plus hauts sont désignés ;
    - **BAS** : les plus bas sont désignés ;
-   - **CIBLE** : le serveur tire un nombre secret, révélé à la fin ; les plus proches sont désignés ;
+   - **CIBLE** : le serveur tire un nombre au hasard, affiché dès qu'on choisit la règle ; les plus proches sont désignés ;
    - **DÉSIGNÉS** : combien de personnes la manche désigne (1 à 9).
 3. Chaque joueur choisit un pseudo puis clique sur **ROLL !** (ou appuie sur Espace) — un seul lancer par manche.
-4. Quand tous les joueurs connectés ont lancé, les désignés sont annoncés chez tout le monde.
+4. Quand tous les joueurs connectés ont lancé, les désignés sont annoncés chez tout le monde. Si quelqu'un ne lance pas, n'importe qui peut cliquer sur **TERMINER LA MANCHE** : les absents sont ignorés.
+   Une fois le résultat annoncé, la manche est **figée** : un retardataire attend la manche suivante.
 5. **Égalité** pour la dernière place → bouton **DÉPARTAGER** : ceux qui sont devant sont assurés, seuls les ex æquo relancent pour les places restantes.
 6. **NOUVELLE MANCHE** : n'importe qui peut relancer une manche (la règle est conservée) ; les 10 dernières sont dans l'historique.
 
@@ -42,9 +43,10 @@ Bonus : un lancer parfait selon la règle déclenche CRITIQUE (100 en HAUT, 0 en
 API :
 
 - `POST /api/sessions` → `{ id }`
-- `GET /api/sessions/:id/stream?key=…&name=…` → flux SSE (`hello`, `state`, `roll`, `round`, `rule`, `join`, `leave`)
+- `GET /api/sessions/:id/stream?key=…&name=…` → flux SSE (`hello`, `state`, `roll`, `round`, `rule`, `closed`, `join`, `leave`)
 - `POST /api/sessions/:id/rule` `{ key, round, type: "high" | "low" | "target", count }` — refusé dès le premier lancer
 - `POST /api/sessions/:id/roll` `{ key, rule }` — refusé si `rule` ne correspond plus à la règle en cours
+- `POST /api/sessions/:id/close` `{ key, round }` — TERMINER : fige la manche sans attendre ceux qui n'ont pas lancé
 - `POST /api/sessions/:id/new-round` `{ key, round, mode: "new" | "tiebreak" }`
 - `POST /api/sessions/:id/rename` `{ key, name }`
 

@@ -403,6 +403,8 @@
   const animating = new Map(); // pid -> fin d'animation (ms)
   const seenPlayers = new Set();
   let stageToken = 0;
+  let stageLock = false; // la révélation finale pilote le dé : render() n'y touche pas
+  let dieRolling = false; // le grand dé défile encore : la fin de manche attend qu'il soit posé
   let stageRoll = null; // { pid, name, value } affiché sur le dé
   let celebrated = null; // n° de manche déjà fêtée
   let busy = false;
@@ -411,7 +413,7 @@
     code: $('#code'), roll: $('#roll'), die: $('#die'), dieValue: $('#die-value'),
     stageName: $('#stage-name'), stageMsg: $('#stage-msg'), hint: $('#hint'),
     round: $('#round-label'), players: $('#players'), count: $('#count'),
-    history: $('#history'), next: $('#next'), tiebreak: $('#tiebreak'), conn: $('#conn'),
+    history: $('#history'), next: $('#next'), tiebreak: $('#tiebreak'), close: $('#close'), conn: $('#conn'),
     mute: $('#mute'), copy: $('#copy'),
     rules: $('#rules'), ruleCards: [...document.querySelectorAll('.rule-card')],
     countVal: $('#count-val'), countMinus: $('#count-minus'), countPlus: $('#count-plus'),
@@ -518,6 +520,10 @@
     es.addEventListener('roll', (e) => onRoll(JSON.parse(e.data)));
     es.addEventListener('round', (e) => onRound(JSON.parse(e.data)));
     es.addEventListener('rule', (e) => onRule(JSON.parse(e.data)));
+    es.addEventListener('closed', (e) => {
+      const d = JSON.parse(e.data);
+      toast(`${upper(d.by)} TERMINE LA MANCHE`);
+    });
     es.addEventListener('join', (e) => {
       const d = JSON.parse(e.data);
       if (d.pid !== myPid && state) { toast(`${upper(d.name)} REJOINT LA PARTIE`); sfx.join(); }
@@ -540,7 +546,6 @@
         stageRoll = { pid, value, name: nameOf(pid) };
       }
       if (s.round.complete) celebrated = s.round.n;
-      if (s.round.target != null) shownTarget = `${s.round.n}:${s.round.target}`;
       s.players.forEach((p) => seenPlayers.add(p.id));
     }
     render();
@@ -567,10 +572,9 @@
     return count > 1 ? many(count) : one;
   }
 
-  let visibleTarget = null; // cible affichée (révélée une fois les animations finies)
-  let shownTarget = null; // "manche:cible" déjà révélée à l'écran
+  let visibleTarget = null; // cible de la manche en cours (règle CIBLE)
 
-  // Qualité d'un lancer selon la règle, de 0 (pire) à 100 (parfait) ; null si la cible est encore secrète
+  // Qualité d'un lancer selon la règle, de 0 (pire) à 100 (parfait)
   function effective(v) {
     const t = state?.round.rule.type;
     if (t === 'low') return 100 - v;
@@ -615,6 +619,8 @@
     stageRoll = null;
     animating.clear();
     visibleTarget = null;
+    stageLock = false;
+    dieRolling = false;
     els.die.className = 'die tier-none';
     sfx.coin();
     toast(d.tiebreak ? `DÉPARTAGE ! (PAR ${upper(d.by)})` : `MANCHE ${d.n} ! (PAR ${upper(d.by)})`);
@@ -627,6 +633,7 @@
     animating.set(pid, end);
     const token = ++stageToken;
     const isMe = pid === myPid;
+    dieRolling = true;
 
     els.die.className = 'die rolling';
     els.stageName.textContent = isMe ? 'TU LANCES...' : `${upper(name)} LANCE...`;
@@ -649,15 +656,17 @@
     setTimeout(() => { animating.delete(pid); render(); }, ROLL_MS + 20);
 
     function reveal() {
+      dieRolling = false;
       stageRoll = { pid, name, value };
       // les effets suivent la règle : en "plus bas", un 0 est un coup critique
       const eff = effective(value);
       const e = eff ?? 50;
       els.dieValue.textContent = fmt(value);
       els.die.className = 'die ' + dieTier(value);
+      els.die.dataset.key = `${pid}:${value}:${dieTier(value)}`;
       restart(els.die, 'land');
       els.stageName.textContent = isMe ? 'TON SCORE' : upper(name);
-      const [txt, cls] = eff == null ? ['VERDICT À LA FIN...', ''] : flavor(eff);
+      const [txt, cls] = flavor(e);
       els.stageMsg.className = 'stage-msg ' + cls;
       els.stageMsg.textContent = txt;
       restart(els.stageMsg, 'pop');
@@ -716,6 +725,47 @@
   }
   els.next.addEventListener('click', () => newRound('new'));
   els.tiebreak.addEventListener('click', () => newRound('tiebreak'));
+  els.close.addEventListener('click', async () => {
+    sfx.unlock();
+    try {
+      await api(`/api/sessions/${sessionId}/close`, { key: myKey, round: state.round.n });
+    } catch (e) {
+      if (e.status !== 409) { sfx.error(); toast(upper(e.message)); }
+    }
+  });
+
+  // Fin de manche : le dé montre le désigné, puis annonce et célébration
+  function finale() {
+    const token = ++stageToken;
+    stageLock = true;
+
+    const showResult = () => {
+      if (token !== stageToken) return;
+      stageLock = false;
+      const r = state.round;
+      const best = r.designated.find((id) => id in r.rolls) || r.tied.find((id) => id in r.rolls);
+      if (best) stageRoll = { pid: best, value: r.rolls[best], name: nameOf(best) };
+      render();
+      restart(els.die, 'land');
+      restart(els.stageMsg, 'pop');
+      if (r.tied.length) {
+        sfx.tie();
+        shake(2, 400);
+      } else {
+        setTimeout(() => sfx.win(), 150);
+        confettiRain(r.designated.includes(myPid) ? 2800 : 1600);
+      }
+    };
+    showResult();
+  }
+
+  // "EN ATTENTE DE ZOE, LEO +2"
+  function waitingText(round) {
+    const others = round.waiting.filter((id) => id !== myPid).map((id) => upper(nameOf(id)));
+    if (!others.length) return 'EN ATTENTE DES AUTRES...';
+    const shown = others.slice(0, 3).join(', ');
+    return `EN ATTENTE DE ${shown}${others.length > 3 ? ` +${others.length - 3}` : ''}`;
+  }
 
   // ----- rendu -----
   function render() {
@@ -723,7 +773,7 @@
     const { round, players } = state;
     const { rolls, rule } = round;
     const nRolls = Object.keys(rolls).length;
-    const anyAnimating = animating.size > 0;
+    const anyAnimating = animating.size > 0 || dieRolling;
     const eligible = !round.eligible || round.eligible.includes(myPid);
     const secured = round.secured.includes(myPid);
     const iRolled = myPid in rolls;
@@ -748,35 +798,33 @@
     els.countMinus.disabled = rule.count <= 1;
     els.countPlus.disabled = rule.count >= MAX_COUNT_UI;
 
-    // cible : révélée une fois la manche complète et les dés posés
-    const tKey = round.target == null ? null : `${round.n}:${round.target}`;
-    visibleTarget = tKey && (shownTarget === tKey || !anyAnimating) ? round.target : null;
+    // cible : affichée dès que la règle CIBLE est choisie
+    if (round.target !== visibleTarget && round.target != null) restart(els.target, 'pop');
+    visibleTarget = round.target;
     els.target.hidden = rule.type !== 'target';
     els.targetVal.textContent = visibleTarget == null ? '??' : fmt(visibleTarget);
-    if (visibleTarget != null && shownTarget !== tKey) {
-      shownTarget = tKey;
-      restart(els.target, 'pop');
-      flash();
-      sfx.coin();
-    }
 
     // bouton ROLL
-    els.roll.disabled = busy || !myPid || iRolled || !eligible || animating.has(myPid);
-    els.roll.textContent = iRolled ? 'DÉJÀ LANCÉ' : secured ? 'DÉJÀ DÉSIGNÉ' : !eligible ? 'SPECTATEUR' : 'ROLL !';
-    els.hint.textContent = round.complete && !anyAnimating ? 'MANCHE TERMINÉE'
+    els.roll.disabled = busy || !myPid || iRolled || !eligible || round.complete || animating.has(myPid);
+    els.roll.textContent = iRolled ? 'DÉJÀ LANCÉ' : secured ? 'DÉJÀ DÉSIGNÉ' : !eligible ? 'SPECTATEUR'
+      : round.complete ? 'TROP TARD' : 'ROLL !';
+    els.hint.textContent = round.complete && !iRolled && !secured && eligible ? 'ATTENDS LA PROCHAINE MANCHE'
+      : round.complete && !anyAnimating ? 'MANCHE TERMINÉE'
       : secured ? 'TA PLACE EST ASSURÉE'
       : !eligible ? 'SEULS LES EX-ÆQUO RELANCENT'
-      : iRolled ? 'EN ATTENTE DES AUTRES...'
+      : iRolled ? waitingText(round)
       : 'CLIQUE OU APPUIE SUR ESPACE';
 
     // dé : si rien n'anime, on affiche le dernier résultat (ou ?? en début de manche)
-    if (stageToken === 0 || !els.die.classList.contains('rolling')) {
+    if (!stageLock && (stageToken === 0 || !els.die.classList.contains('rolling'))) {
       if (!stageRoll) {
         els.die.className = 'die tier-none';
+        els.die.dataset.key = '';
         els.dieValue.textContent = '??';
         els.stageName.textContent = round.tiebreak ? 'QUI VA L\'EMPORTER ?' : 'QUI SERA LE PLUS CHANCEUX ?';
         if (!round.complete) { els.stageMsg.className = 'stage-msg'; els.stageMsg.innerHTML = '&nbsp;'; }
-      } else if (!els.die.classList.contains(dieTier(stageRoll.value))) {
+      } else if (els.die.dataset.key !== `${stageRoll.pid}:${stageRoll.value}:${dieTier(stageRoll.value)}`) {
+        els.die.dataset.key = `${stageRoll.pid}:${stageRoll.value}:${dieTier(stageRoll.value)}`;
         els.die.className = 'die ' + dieTier(stageRoll.value);
         els.dieValue.textContent = fmt(stageRoll.value);
         els.stageName.textContent = stageRoll.pid === myPid ? 'TON SCORE' : upper(stageRoll.name);
@@ -786,7 +834,13 @@
     // fin de manche : annonce une fois les animations terminées
     const done = round.complete && !anyAnimating;
     const tie = done && round.tied.length > 0;
-    if (done) {
+    if (done && celebrated !== round.n) {
+      celebrated = round.n;
+      finale();
+    }
+    // le résultat ne s'affiche qu'à la fin de la révélation
+    const resultShown = done && !stageLock;
+    if (resultShown) {
       if (tie) {
         const k = round.tiedSlots;
         els.stageMsg.className = 'stage-msg tie';
@@ -802,27 +856,17 @@
         els.stageMsg.className = 'stage-msg winner';
         els.stageMsg.textContent = `DÉSIGNÉS : ${round.designated.map(label).join(', ')}`;
       }
-      if (celebrated !== round.n) {
-        celebrated = round.n;
-        restart(els.stageMsg, 'pop');
-        if (tie) {
-          sfx.tie();
-          shake(2, 400);
-        } else {
-          setTimeout(() => sfx.win(), 250);
-          confettiRain(round.designated.includes(myPid) ? 2800 : 1600);
-        }
-      }
     }
 
-    els.tiebreak.hidden = !tie;
-    els.next.hidden = nRolls === 0 || anyAnimating;
+    els.tiebreak.hidden = !(tie && resultShown);
+    els.next.hidden = nRolls === 0 || anyAnimating || stageLock;
+    els.close.hidden = round.complete || nRolls === 0 || anyAnimating;
     els.next.classList.toggle('btn-green', done && !tie);
     els.next.classList.toggle('btn-blue', !(done && !tie));
 
     // joueurs : assurés, puis lancers du meilleur au pire selon la règle, puis ceux qui attendent
     const keyOf = (v) => (rule.type === 'low' ? v
-      : rule.type === 'target' ? (visibleTarget == null ? -v : Math.abs(v - visibleTarget))
+      : rule.type === 'target' ? Math.abs(v - visibleTarget)
       : -v);
     const rank = (p) => (round.secured.includes(p.id) ? -1000
       : p.id in rolls && !animating.has(p.id) ? keyOf(rolls[p.id]) : 1000);
@@ -837,8 +881,8 @@
       const li = document.createElement('li');
       const has = p.id in rolls;
       const anim = animating.has(p.id);
-      const isLeader = !anyAnimating && round.designated.includes(p.id);
-      const isTied = tie && round.tied.includes(p.id);
+      const isLeader = !anyAnimating && !stageLock && round.designated.includes(p.id);
+      const isTied = tie && resultShown && round.tied.includes(p.id);
       const isSecured = round.secured.includes(p.id);
       const out = round.eligible && !round.eligible.includes(p.id) && !isSecured;
       li.className = 'player' + (p.id === myPid ? ' me' : '') + (p.online ? '' : ' offline') +
@@ -941,7 +985,7 @@
   function route() {
     const m = location.pathname.match(/^\/s\/([A-Za-z0-9]{6})\/?$/);
     if (es && (!m || m[1].toUpperCase() !== sessionId)) { es.close(); es = null; }
-    state = null; stageRoll = null; stageToken = 0; celebrated = null; shownTarget = null; visibleTarget = null; animating.clear(); seenPlayers.clear();
+    state = null; stageRoll = null; stageToken = 0; stageLock = false; dieRolling = false; celebrated = null; visibleTarget = null; animating.clear(); seenPlayers.clear();
     if (m) openSession(m[1].toUpperCase());
     else { document.title = 'PIXEL ROLL'; show('home'); }
   }

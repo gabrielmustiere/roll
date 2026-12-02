@@ -17,7 +17,7 @@ const HISTORY_SIZE = 10;
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // sans caractères ambigus
 // Règles : qui est désigné à la fin de la manche
 //   high   : les plus hauts      low : les plus bas
-//   target : les plus proches d'une cible tirée en secret, révélée en fin de manche
+//   target : les plus proches d'une cible tirée au hasard, affichée dès qu'on choisit la règle
 const RULE_TYPES = ['high', 'low', 'target'];
 const MAX_COUNT = 20; // nombre de désignés par manche
 const DEFAULT_RULE = { type: 'high', count: 1 };
@@ -63,7 +63,9 @@ function newRound(n, rule, { eligible = null, secured = [], need = rule.count } 
     secured,
     need,
     target: rule.type === 'target' ? crypto.randomInt(0, 101) : null,
-    revealed: false, // la cible reste secrète tant que la manche n'a pas été complète
+    // Manche figée dès que le résultat est connu (tout le monde a lancé, ou TERMINER) :
+    // plus aucun lancer accepté, un retardataire attend la manche suivante.
+    closed: false,
     rolls: new Map(), // pid -> { value, at }
     startedAt: Date.now(),
   };
@@ -102,7 +104,7 @@ function roundStatus(session) {
   const waiting = [...session.players.values()].filter(
     (p) => p.conns > 0 && isEligible(session, p.id) && !round.rolls.has(p.id)
   );
-  const complete = round.rolls.size > 0 && waiting.length === 0;
+  const complete = round.closed || (round.rolls.size > 0 && waiting.length === 0);
 
   const ranked = [...round.rolls.entries()]
     .map(([pid, r]) => ({ pid, key: rankKey(round, r.value) }))
@@ -129,6 +131,7 @@ function roundStatus(session) {
 
   return {
     complete,
+    waiting: round.closed ? [] : waiting.map((p) => p.id),
     designated: [...round.secured, ...picked.map((r) => r.pid)],
     tied: tied.map((r) => r.pid),
     tiedSlots,
@@ -138,9 +141,7 @@ function roundStatus(session) {
 function snapshot(session) {
   const { round } = session;
   const status = roundStatus(session);
-  if (status.complete) round.revealed = true;
-  // Cible encore secrète : on ne publie ni la cible ni le classement (il la trahirait)
-  const hidden = round.rule.type === 'target' && !round.revealed;
+  if (status.complete) round.closed = true;
   return {
     id: session.id,
     seq: session.seq,
@@ -153,10 +154,11 @@ function snapshot(session) {
       secured: round.secured,
       rolls: Object.fromEntries([...round.rolls.entries()].map(([pid, r]) => [pid, r.value])),
       complete: status.complete,
-      target: hidden ? null : round.target,
-      designated: hidden ? [] : status.designated,
-      tied: hidden ? [] : status.tied,
-      tiedSlots: hidden ? 0 : status.tiedSlots,
+      waiting: status.waiting,
+      target: round.target,
+      designated: status.designated,
+      tied: status.tied,
+      tiedSlots: status.tiedSlots,
     },
     players: [...session.players.values()]
       // on garde les joueurs connectés + ceux qui participent à la manche
@@ -321,6 +323,7 @@ async function handleAction(req, res, session, action) {
     case 'roll': {
       if (!isEligible(session, pid)) return json(res, 409, { error: 'pas dans ce départage' });
       if (session.round.rolls.has(pid)) return json(res, 409, { error: 'déjà lancé' });
+      if (session.round.closed) return json(res, 409, { error: 'manche terminée' });
       // Le joueur lance sous la règle qu'il voit : si elle vient de changer, on refuse
       const { rule } = session.round;
       if (body.rule && (body.rule.type !== rule.type || Number(body.rule.count) !== rule.count)) {
@@ -346,6 +349,17 @@ async function handleAction(req, res, session, action) {
       broadcastState(session);
       return json(res, 200, { ok: true });
     }
+    case 'close': {
+      // TERMINER : on n'attend plus ceux qui n'ont pas lancé
+      const { round } = session;
+      if (Number(body.round) !== round.n) return json(res, 409, { error: 'manche déjà changée' });
+      if (round.closed) return json(res, 409, { error: 'manche déjà terminée' });
+      if (round.rolls.size === 0) return json(res, 409, { error: 'personne n\u2019a lancé' });
+      round.closed = true;
+      broadcast(session, 'closed', { by: player.name });
+      broadcastState(session);
+      return json(res, 200, { ok: true });
+    }
     case 'rule': {
       // La règle se choisit avant le premier lancer, puis elle est verrouillée
       const { round } = session;
@@ -354,6 +368,8 @@ async function handleAction(req, res, session, action) {
       const type = RULE_TYPES.includes(body.type) ? body.type : round.rule.type;
       const count = Math.min(MAX_COUNT, Math.max(1, Math.floor(Number(body.count)) || round.rule.count));
       session.round = newRound(round.n, { type, count });
+      // Seul le nombre de désignés change : on garde la cible déjà affichée
+      if (type === 'target' && round.rule.type === 'target') session.round.target = round.target;
       broadcast(session, 'rule', { rule: session.round.rule, by: player.name });
       broadcastState(session);
       return json(res, 200, { ok: true });
