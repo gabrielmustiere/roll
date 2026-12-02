@@ -1,6 +1,6 @@
 # PIXEL ROLL 🎲
 
-Petite app web pour se départager entre potes : on crée une session, on partage le lien, chacun lance un d100 (0 → 100), le plus haut gagne. Tout est synchronisé en temps réel, avec des effets pixel art (particules, confettis, tremblements d'écran, sons 8‑bit).
+Petite app web pour se départager entre potes : on crée une session, on partage le lien, chacun lance un d100 (0 → 100) et la règle choisie désigne une ou plusieurs personnes. Tout est synchronisé en temps réel, avec des effets pixel art (particules, confettis, tremblements d'écran, sons 8‑bit).
 
 - **Aucune dépendance** : Node.js ≥ 18 uniquement.
 - **Pas de back‑office ni de base de données** : les sessions vivent en mémoire et disparaissent après 12 h d'inactivité.
@@ -12,17 +12,23 @@ Petite app web pour se départager entre potes : on crée une session, on partag
 npm start            # http://localhost:3000
 PORT=8080 npm start  # autre port
 npm run dev          # redémarre à chaque modif du serveur
+npm test             # tests des règles (node:test)
 ```
 
 ## Règles
 
 1. **Créer une session** → l'URL `/s/CODE` est le lien à partager (bouton « COPIER LE LIEN »).
-2. Chaque joueur choisit un pseudo puis clique sur **ROLL !** (ou appuie sur Espace) — un seul lancer par manche.
-3. Quand tous les joueurs connectés ont lancé, le gagnant est annoncé chez tout le monde.
-4. **Égalité** au sommet → bouton **DÉPARTAGER** : nouvelle manche où seuls les ex æquo relancent.
-5. **NOUVELLE MANCHE** : n'importe qui peut relancer une manche ; les 10 dernières sont dans l'historique.
+2. Avant le premier lancer, n'importe qui choisit la **règle** de la manche (elle est ensuite verrouillée) :
+   - **HAUT** : les plus hauts sont désignés ;
+   - **BAS** : les plus bas sont désignés ;
+   - **CIBLE** : le serveur tire un nombre secret, révélé à la fin ; les plus proches sont désignés ;
+   - **DÉSIGNÉS** : combien de personnes la manche désigne (1 à 9).
+3. Chaque joueur choisit un pseudo puis clique sur **ROLL !** (ou appuie sur Espace) — un seul lancer par manche.
+4. Quand tous les joueurs connectés ont lancé, les désignés sont annoncés chez tout le monde.
+5. **Égalité** pour la dernière place → bouton **DÉPARTAGER** : ceux qui sont devant sont assurés, seuls les ex æquo relancent pour les places restantes.
+6. **NOUVELLE MANCHE** : n'importe qui peut relancer une manche (la règle est conservée) ; les 10 dernières sont dans l'historique.
 
-Bonus : 100 = CRITIQUE (arc‑en‑ciel + explosion), 0 = FUMBLE. Clique sur ton nom pour changer de pseudo.
+Bonus : un lancer parfait selon la règle déclenche CRITIQUE (100 en HAUT, 0 en BAS, pile sur la cible), le pire déclenche FUMBLE. Clique sur ton nom pour changer de pseudo.
 
 ## Architecture
 
@@ -36,8 +42,9 @@ Bonus : 100 = CRITIQUE (arc‑en‑ciel + explosion), 0 = FUMBLE. Clique sur ton
 API :
 
 - `POST /api/sessions` → `{ id }`
-- `GET /api/sessions/:id/stream?key=…&name=…` → flux SSE (`hello`, `state`, `roll`, `round`, `join`, `leave`)
-- `POST /api/sessions/:id/roll` `{ key }`
+- `GET /api/sessions/:id/stream?key=…&name=…` → flux SSE (`hello`, `state`, `roll`, `round`, `rule`, `join`, `leave`)
+- `POST /api/sessions/:id/rule` `{ key, round, type: "high" | "low" | "target", count }` — refusé dès le premier lancer
+- `POST /api/sessions/:id/roll` `{ key, rule }` — refusé si `rule` ne correspond plus à la règle en cours
 - `POST /api/sessions/:id/new-round` `{ key, round, mode: "new" | "tiebreak" }`
 - `POST /api/sessions/:id/rename` `{ key, name }`
 

@@ -15,6 +15,12 @@ const MAX_SESSIONS = 5000;
 const MAX_PLAYERS = 50;
 const HISTORY_SIZE = 10;
 const CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789'; // sans caractères ambigus
+// Règles : qui est désigné à la fin de la manche
+//   high   : les plus hauts      low : les plus bas
+//   target : les plus proches d'une cible tirée en secret, révélée en fin de manche
+const RULE_TYPES = ['high', 'low', 'target'];
+const MAX_COUNT = 20; // nombre de désignés par manche
+const DEFAULT_RULE = { type: 'high', count: 1 };
 
 /** @type {Map<string, Session>} */
 const sessions = new Map();
@@ -38,8 +44,8 @@ function createSession() {
     createdAt: Date.now(),
     lastActivity: Date.now(),
     players: new Map(), // pid -> { id, name, conns, joinedAt }
-    round: newRound(1, null),
-    history: [], // [{ n, tiebreak, winners: [{id,name}], value }]
+    round: newRound(1, DEFAULT_RULE),
+    history: [], // manches archivées (voir archiveRound)
     clients: new Set(), // { res, pid }
     seq: 0,
   };
@@ -47,8 +53,20 @@ function createSession() {
   return session;
 }
 
-function newRound(n, eligible) {
-  return { n, eligible, rolls: new Map(), startedAt: Date.now() }; // rolls: pid -> { value, at }
+// Un départage ne fait relancer que les ex æquo (eligible) pour les places restantes (need) ;
+// ceux déjà assurés d'être désignés (secured) ne relancent pas.
+function newRound(n, rule, { eligible = null, secured = [], need = rule.count } = {}) {
+  return {
+    n,
+    rule,
+    eligible,
+    secured,
+    need,
+    target: rule.type === 'target' ? crypto.randomInt(0, 101) : null,
+    revealed: false, // la cible reste secrète tant que la manche n'a pas été complète
+    rolls: new Map(), // pid -> { value, at }
+    startedAt: Date.now(),
+  };
 }
 
 // L'identifiant public d'un joueur est dérivé de sa clé secrète :
@@ -70,24 +88,59 @@ function isEligible(session, pid) {
   return !eligible || eligible.includes(pid);
 }
 
+// Plus la clé est petite, meilleur est le lancer selon la règle
+function rankKey(round, value) {
+  if (round.rule.type === 'low') return value;
+  if (round.rule.type === 'target') return Math.abs(value - round.target);
+  return -value;
+}
+
 function roundStatus(session) {
   const { round } = session;
-  const rolls = [...round.rolls.entries()];
-  if (rolls.length === 0) return { complete: false, winners: [], top: null };
-
-  const top = Math.max(...rolls.map(([, r]) => r.value));
-  const winners = rolls.filter(([, r]) => r.value === top).map(([pid]) => pid);
 
   // Manche terminée quand tous les joueurs connectés et éligibles ont lancé
   const waiting = [...session.players.values()].filter(
     (p) => p.conns > 0 && isEligible(session, p.id) && !round.rolls.has(p.id)
   );
-  return { complete: waiting.length === 0, winners, top };
+  const complete = round.rolls.size > 0 && waiting.length === 0;
+
+  const ranked = [...round.rolls.entries()]
+    .map(([pid, r]) => ({ pid, key: rankKey(round, r.value) }))
+    .sort((a, b) => a.key - b.key);
+
+  // On prend les `need` meilleurs. Si des ex æquo se disputent la dernière place,
+  // ceux qui sont devant sont assurés et les ex æquo iront au départage.
+  const need = Math.min(round.need, ranked.length);
+  let picked = [];
+  let tied = [];
+  let tiedSlots = 0;
+  if (need > 0) {
+    const cut = ranked[need - 1].key;
+    const sure = ranked.filter((r) => r.key < cut);
+    const edge = ranked.filter((r) => r.key === cut);
+    if (sure.length + edge.length <= need) {
+      picked = [...sure, ...edge];
+    } else {
+      picked = sure;
+      tied = edge;
+      tiedSlots = need - sure.length;
+    }
+  }
+
+  return {
+    complete,
+    designated: [...round.secured, ...picked.map((r) => r.pid)],
+    tied: tied.map((r) => r.pid),
+    tiedSlots,
+  };
 }
 
 function snapshot(session) {
   const { round } = session;
   const status = roundStatus(session);
+  if (status.complete) round.revealed = true;
+  // Cible encore secrète : on ne publie ni la cible ni le classement (il la trahirait)
+  const hidden = round.rule.type === 'target' && !round.revealed;
   return {
     id: session.id,
     seq: session.seq,
@@ -95,12 +148,25 @@ function snapshot(session) {
       n: round.n,
       tiebreak: !!round.eligible,
       eligible: round.eligible,
+      rule: round.rule,
+      need: round.need,
+      secured: round.secured,
       rolls: Object.fromEntries([...round.rolls.entries()].map(([pid, r]) => [pid, r.value])),
-      ...status,
+      complete: status.complete,
+      target: hidden ? null : round.target,
+      designated: hidden ? [] : status.designated,
+      tied: hidden ? [] : status.tied,
+      tiedSlots: hidden ? 0 : status.tiedSlots,
     },
     players: [...session.players.values()]
-      // on garde les joueurs connectés + ceux qui ont lancé dans la manche
-      .filter((p) => p.conns > 0 || round.rolls.has(p.id) || (round.eligible || []).includes(p.id))
+      // on garde les joueurs connectés + ceux qui participent à la manche
+      .filter(
+        (p) =>
+          p.conns > 0 ||
+          round.rolls.has(p.id) ||
+          (round.eligible || []).includes(p.id) ||
+          round.secured.includes(p.id)
+      )
       .map((p) => ({ id: p.id, name: p.name, online: p.conns > 0 })),
     history: session.history,
   };
@@ -124,12 +190,15 @@ function broadcastState(session) {
 function archiveRound(session) {
   const { round } = session;
   if (round.rolls.size === 0) return;
-  const { winners, top } = roundStatus(session);
+  const { designated, tied } = roundStatus(session);
+  const who = (id) => ({ id, name: session.players.get(id)?.name || '???', value: round.rolls.get(id)?.value ?? null });
   session.history.unshift({
     n: round.n,
     tiebreak: !!round.eligible,
-    value: top,
-    winners: winners.map((id) => ({ id, name: session.players.get(id)?.name || '???' })),
+    rule: round.rule,
+    target: round.target,
+    designated: designated.map(who),
+    tied: tied.map(who),
     players: round.rolls.size,
   });
   session.history.length = Math.min(session.history.length, HISTORY_SIZE);
@@ -252,6 +321,11 @@ async function handleAction(req, res, session, action) {
     case 'roll': {
       if (!isEligible(session, pid)) return json(res, 409, { error: 'pas dans ce départage' });
       if (session.round.rolls.has(pid)) return json(res, 409, { error: 'déjà lancé' });
+      // Le joueur lance sous la règle qu'il voit : si elle vient de changer, on refuse
+      const { rule } = session.round;
+      if (body.rule && (body.rule.type !== rule.type || Number(body.rule.count) !== rule.count)) {
+        return json(res, 409, { error: 'la règle vient de changer' });
+      }
       const value = crypto.randomInt(0, 101); // 0..100 inclus
       session.round.rolls.set(pid, { value, at: Date.now() });
       broadcast(session, 'roll', { pid, name: player.name, value, round: session.round.n });
@@ -262,10 +336,25 @@ async function handleAction(req, res, session, action) {
       // Évite les doubles clics simultanés : on ne relance que la manche attendue
       if (Number(body.round) !== session.round.n) return json(res, 409, { error: 'manche déjà changée' });
       const status = roundStatus(session);
-      const tiebreak = body.mode === 'tiebreak' && status.winners.length > 1;
+      const tiebreak = body.mode === 'tiebreak' && status.tied.length > 0;
       archiveRound(session);
-      session.round = newRound(session.round.n + 1, tiebreak ? status.winners : null);
+      const prev = session.round;
+      session.round = tiebreak
+        ? newRound(prev.n + 1, prev.rule, { eligible: status.tied, secured: status.designated, need: status.tiedSlots })
+        : newRound(prev.n + 1, prev.rule);
       broadcast(session, 'round', { n: session.round.n, tiebreak, by: player.name });
+      broadcastState(session);
+      return json(res, 200, { ok: true });
+    }
+    case 'rule': {
+      // La règle se choisit avant le premier lancer, puis elle est verrouillée
+      const { round } = session;
+      if (Number(body.round) !== round.n) return json(res, 409, { error: 'manche déjà changée' });
+      if (round.rolls.size > 0 || round.eligible) return json(res, 409, { error: 'règle verrouillée' });
+      const type = RULE_TYPES.includes(body.type) ? body.type : round.rule.type;
+      const count = Math.min(MAX_COUNT, Math.max(1, Math.floor(Number(body.count)) || round.rule.count));
+      session.round = newRound(round.n, { type, count });
+      broadcast(session, 'rule', { rule: session.round.rule, by: player.name });
       broadcastState(session);
       return json(res, 200, { ok: true });
     }
@@ -317,6 +406,11 @@ setInterval(() => {
   }
 }, 10 * 60 * 1000).unref();
 
-server.listen(PORT, () => {
-  console.log(`🎲 Pixel Roll prêt sur http://localhost:${PORT}`);
-});
+if (require.main === module) {
+  server.listen(PORT, () => {
+    console.log(`🎲 Pixel Roll prêt sur http://localhost:${PORT}`);
+  });
+}
+
+// Exporté pour les tests
+module.exports = { server, sessions, createSession, newRound, roundStatus, snapshot };

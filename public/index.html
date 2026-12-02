@@ -55,6 +55,28 @@
             <span id="conn" class="conn" title="Connexion">●</span>
           </div>
 
+          <div id="rule-label" class="rule-label">
+            <img id="rule-icon" class="rule-icon" alt="">
+            <span id="rule-text">LE PLUS HAUT GAGNE</span>
+          </div>
+
+          <div id="rules" class="rules">
+            <div class="rule-cards" role="radiogroup" aria-label="Règle de la manche">
+              <button type="button" class="rule-card" data-type="high" role="radio"><img alt=""><span>HAUT</span></button>
+              <button type="button" class="rule-card" data-type="low" role="radio"><img alt=""><span>BAS</span></button>
+              <button type="button" class="rule-card" data-type="target" role="radio"><img alt=""><span>CIBLE</span></button>
+            </div>
+            <div class="rule-count">
+              <span class="muted">DÉSIGNÉS</span>
+              <button type="button" id="count-minus" class="btn btn-small btn-dark" aria-label="Un désigné de moins">-</button>
+              <b id="count-val">1</b>
+              <button type="button" id="count-plus" class="btn btn-small btn-dark" aria-label="Un désigné de plus">+</button>
+            </div>
+          </div>
+          <p id="rule-lock" class="rule-lock muted tiny" hidden>RÈGLE VERROUILLÉE JUSQU'À LA PROCHAINE MANCHE</p>
+
+          <div id="target" class="target" hidden>CIBLE <b id="target-val">??</b></div>
+
           <div id="stage-name" class="stage-name">&nbsp;</div>
 
           <div class="die-wrap">

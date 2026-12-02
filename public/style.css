@@ -308,8 +308,73 @@ canvas#fx { z-index: 50; }
 .conn { color: var(--green); font-size: 10px; }
 .conn.off { color: var(--red); animation: blink .5s steps(1) infinite; }
 
+/* ---------- Règle de la manche ---------- */
+
+.rule-label {
+  margin-top: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  font-size: 11px;
+  line-height: 1.6;
+}
+.rule-label.pop { animation: pop .45s steps(4); }
+.rule-icon { width: 14px; height: 14px; image-rendering: pixelated; flex-shrink: 0; }
+
+.rules { margin-top: 12px; display: flex; flex-direction: column; align-items: center; gap: 8px; }
+.rule-cards { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.rule-card {
+  font: inherit;
+  font-size: 9px;
+  color: var(--mute);
+  background: #1f2238;
+  border: 0;
+  margin: var(--px);
+  padding: 10px 14px;
+  min-width: 78px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  box-shadow:
+    0 calc(-1 * var(--px)) 0 0 var(--slate),
+    0 var(--px) 0 0 var(--slate),
+    calc(-1 * var(--px)) 0 0 0 var(--slate),
+    var(--px) 0 0 0 var(--slate);
+}
+.rule-card img { width: 21px; height: 21px; image-rendering: pixelated; }
+.rule-card:hover:not(.active) { color: var(--ink); }
+.rule-card:focus-visible { outline: var(--px) dashed var(--yellow); outline-offset: 6px; }
+.rule-card.active {
+  color: var(--yellow);
+  background: #3a3a2a;
+  transform: translateY(-4px);
+  box-shadow:
+    0 calc(-1 * var(--px)) 0 0 var(--yellow),
+    0 var(--px) 0 0 var(--yellow),
+    calc(-1 * var(--px)) 0 0 0 var(--yellow),
+    var(--px) 0 0 0 var(--yellow),
+    0 calc(var(--px) * 3) 0 0 rgba(0, 0, 0, .45);
+}
+.rule-count { display: flex; align-items: center; gap: 4px; font-size: 9px; }
+.rule-count .btn { font-size: 12px; padding: 6px 10px; }
+.rule-count b { min-width: 28px; font-size: 14px; color: var(--yellow); font-weight: normal; }
+.rule-lock { margin: 10px 0 0; }
+
+.target {
+  margin-top: 12px;
+  padding: 8px 14px;
+  font-size: 11px;
+  color: var(--cyan);
+  background: #000;
+}
+.target b { color: var(--yellow); font-size: 16px; font-weight: normal; margin-left: 8px; }
+.target.pop { animation: pop .45s steps(4); }
+
 .stage-name {
-  margin-top: 22px;
+  margin-top: 16px;
   min-height: 20px;
   font-size: 13px;
   color: var(--yellow);
@@ -424,7 +489,10 @@ canvas#fx { z-index: 50; }
 .player.me { background: #2b3156; box-shadow: inset var(--px) 0 0 0 var(--yellow); }
 .player.offline { opacity: .45; }
 .player.leader { background: #3a3a2a; box-shadow: inset var(--px) 0 0 0 var(--yellow), 0 0 0 2px var(--yellow); }
+.player.tied { box-shadow: inset var(--px) 0 0 0 var(--orange), 0 0 0 2px var(--orange); }
 .player.out .p-val { color: var(--slate); }
+.p-dist { display: inline-flex; align-items: center; gap: 4px; font-size: 9px; color: var(--cyan); margin-right: 10px; vertical-align: middle; }
+.p-dist img { width: 10px; height: 10px; image-rendering: pixelated; }
 .player.enter { animation: slidein .35s steps(4); }
 @keyframes slidein { from { transform: translateX(40px); opacity: 0; } }
 
@@ -462,6 +530,9 @@ canvas#fx { z-index: 50; }
 .history li { font-size: 9px; display: flex; justify-content: space-between; gap: 8px; color: var(--mute); }
 .history li b { color: var(--ink); font-weight: normal; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .history li .hv { color: var(--yellow); flex-shrink: 0; }
+.history li .hv-target { color: var(--cyan); }
+.h-label { display: flex; align-items: center; gap: 6px; flex-shrink: 0; }
+.h-icon { width: 14px; height: 14px; image-rendering: pixelated; }
 
 /* ---------- Dialog ---------- */
 
@@ -516,7 +587,9 @@ canvas#fx { z-index: 50; }
 
 @media (max-width: 760px) {
   #app { padding: 10px; }
-  .layout { grid-template-columns: 1fr; }
+  .layout { grid-template-columns: minmax(0, 1fr); }
+  .stage-name { white-space: normal; line-height: 1.8; }
+  .rule-label { font-size: 9px; }
   .stage { min-height: 0; }
   .die { width: 140px; height: 140px; }
   .die span { font-size: 42px; }
