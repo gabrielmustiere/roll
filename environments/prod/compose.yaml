@@ -1,0 +1,22 @@
+name: roll
+
+services:
+  app:
+    build:
+      context: ../..
+    image: roll-app
+    # PROJECT_PORT est passé par deploy.sh (environments/prod/.env.script)
+    ports:
+      - "127.0.0.1:${PROJECT_PORT:?}:3000"
+    init: true
+    restart: always
+    healthcheck:
+      test: ["CMD", "wget", "-q", "--spider", "http://127.0.0.1:3000/"]
+      interval: 10s
+      timeout: 5s
+      retries: 3
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"

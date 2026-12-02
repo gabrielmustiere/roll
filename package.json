@@ -1,0 +1,14 @@
+{
+  "name": "pixel-roll",
+  "version": "1.0.0",
+  "description": "Sessions partageables de roll 0-100, synchronisées en temps réel, style pixel art.",
+  "main": "server.js",
+  "private": true,
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}

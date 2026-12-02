@@ -1,0 +1,116 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>PIXEL ROLL</title>
+  <meta name="description" content="Lance le d100 avec tes potes. Le plus haut gagne.">
+  <meta name="theme-color" content="#1a1c2c">
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <canvas id="bg" aria-hidden="true"></canvas>
+  <canvas id="fx" aria-hidden="true"></canvas>
+  <div class="crt" aria-hidden="true"></div>
+  <div id="flash" class="flash" aria-hidden="true"></div>
+
+  <main id="app">
+    <!-- ACCUEIL -->
+    <section id="home" class="view" hidden>
+      <div class="home-inner">
+        <canvas id="logo-die" class="logo-die" width="16" height="16" aria-hidden="true"></canvas>
+        <h1 class="logo">PIXEL<span>ROLL</span></h1>
+        <p class="tagline">LANCE LE D100.<br>LE PLUS HAUT GAGNE.</p>
+
+        <button id="create" class="btn btn-big btn-green">CRÉER UNE SESSION</button>
+
+        <form id="join-form" class="join-form">
+          <input id="join-code" class="input" placeholder="CODE" maxlength="6" autocomplete="off" spellcheck="false" aria-label="Code de session">
+          <button class="btn btn-blue" type="submit">REJOINDRE</button>
+        </form>
+
+        <p class="blink insert-coin">- INSERT COIN -</p>
+      </div>
+    </section>
+
+    <!-- SESSION -->
+    <section id="session" class="view" hidden>
+      <header class="topbar">
+        <a href="/" class="mini-logo">PIXEL<span>ROLL</span></a>
+        <div class="topbar-right">
+          <div class="code-chip" title="Code de la session">#<b id="code">------</b></div>
+          <button id="copy" class="btn btn-small btn-yellow">COPIER LE LIEN</button>
+          <button id="mute" class="btn btn-small btn-dark" aria-label="Couper le son">SON:ON</button>
+        </div>
+      </header>
+
+      <div class="layout">
+        <div class="stage panel">
+          <div class="stage-head">
+            <span id="round-label" class="round-label">MANCHE 1</span>
+            <span id="conn" class="conn" title="Connexion">●</span>
+          </div>
+
+          <div id="stage-name" class="stage-name">&nbsp;</div>
+
+          <div class="die-wrap">
+            <div id="die" class="die tier-none">
+              <span id="die-value">??</span>
+            </div>
+            <div class="die-shadow"></div>
+          </div>
+
+          <div id="stage-msg" class="stage-msg">&nbsp;</div>
+
+          <button id="roll" class="btn btn-big btn-roll btn-green" disabled>ROLL !</button>
+          <p class="hint" id="hint">&nbsp;</p>
+
+          <div class="round-actions">
+            <button id="tiebreak" class="btn btn-red" hidden>DÉPARTAGER</button>
+            <button id="next" class="btn btn-blue" hidden>NOUVELLE MANCHE</button>
+          </div>
+        </div>
+
+        <aside class="side">
+          <div class="panel">
+            <h2>JOUEURS <span id="count" class="muted"></span></h2>
+            <ul id="players" class="players"></ul>
+            <p class="muted tiny">CLIQUE SUR TON NOM POUR LE CHANGER</p>
+          </div>
+          <div class="panel">
+            <h2>HISTORIQUE</h2>
+            <ul id="history" class="history"><li class="muted tiny">AUCUNE MANCHE TERMINÉE</li></ul>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- SESSION PERDUE -->
+    <section id="lost" class="view" hidden>
+      <div class="home-inner">
+        <h1 class="logo small">GAME<span>OVER</span></h1>
+        <p class="tagline">CETTE SESSION N'EXISTE PAS<br>OU A EXPIRÉ.</p>
+        <button id="lost-create" class="btn btn-big btn-green">NOUVELLE SESSION</button>
+        <a href="/" class="btn btn-dark">ACCUEIL</a>
+      </div>
+    </section>
+  </main>
+
+  <dialog id="name-dialog" class="dialog">
+    <form method="dialog" id="name-form">
+      <h2>QUI ES-TU ?</h2>
+      <input id="name-input" class="input" maxlength="16" placeholder="PSEUDO" autocomplete="nickname" required>
+      <div id="name-preview" class="name-preview"></div>
+      <button class="btn btn-green" type="submit">C'EST PARTI</button>
+    </form>
+  </dialog>
+
+  <div id="toasts" class="toasts" aria-live="polite"></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

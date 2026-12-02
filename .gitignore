@@ -1,0 +1,8 @@
+node_modules
+.DS_Store
+
+# Déploiement : infos du serveur
+/environments/prod/.env.script
+
+# Config locale Claude Code
+/.claude/
